@@ -21,6 +21,9 @@ def dumps(d, *a):
     print((d, *a))
     return json.dumps(d, default=str)
 
+def loads(s,*a):
+    return json.loads(s.encode().decode('utf-8-sig'))
+
 class Connection:
     session:aiohttp.ClientSession
 
@@ -204,7 +207,7 @@ class Manager:
         req = await self.connection.get(path, self.query)
 
         if req.status == 200:
-            data = await req.json()
+            data = await req.json(loads=loads)
 
             self.returntype: pydantic.BaseModel
             if self.returntype:
@@ -227,7 +230,7 @@ class Manager:
                 else:
                     yield data
         else:
-            message = await req.json()
+            message = await req.json(loads=loads)
             print(path)
             print(message)
             req.raise_for_status()
@@ -273,12 +276,18 @@ class Manager:
     async def patch(self, ref_key, data):
         path = f"{self.type}_{self.entity}(guid'{ref_key}')"
         req = await self.connection.patch(path, data)
-        return await req.json()
+        return await req.json(loads=loads)
+
+
+    async def add(self,  data):
+        path = f"{self.type}_{self.entity}"
+        req = await self.connection.post(path, data)
+        return await req.json(loads=loads)
 
     async def post(self, ref_key):
         path = f"{self.type}_{self.entity}(guid'{ref_key}')/Post"
         req = await self.connection.post(path)
         if req.status == 200 and req.content_type == 'application/json':
-            return await req.json()
+            return await req.json(loads=loads)
         else:
             pass

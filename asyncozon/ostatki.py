@@ -1,5 +1,6 @@
 from odata1c import Connection, Manager
 import asyncio
+import asyncpg.exceptions
 from typing import Literal, List
 
 from .models import ЗапасыИПотребности, Номенклатура, Склады
@@ -78,6 +79,8 @@ async def load_catalogs(config):
                     )
 
 
+
+
 async def load_balance(config):
     dbpool = await get_pool(config)
     for key, baza in config["базы"].items():
@@ -90,39 +93,47 @@ async def load_balance(config):
                 1024,
             ):
                 async with dbpool.acquire() as db:
-                    r = await db.executemany(
-                        """--sql
-        insert into outstocking."ЗапасыИПотребности" 
-        (owner, Склад, "Номенклатура_Key", ВНаличии, РезервироватьНаСкладе,
-                РезервироватьПоМереПоступления, ЗаблокированоВНаличии)
-        values (
-            $1, $2, $3 , $4, $5, $6, $7
-        )
-        on conflict (owner, "Склад", "Номенклатура_Key") do update set 
-        (
-            ВНаличии, РезервироватьНаСкладе,
-            РезервироватьПоМереПоступления, ЗаблокированоВНаличии
-            ) 
-            = (
-            excluded.ВНаличии, excluded.РезервироватьНаСкладе,
-            excluded.РезервироватьПоМереПоступления, excluded.ЗаблокированоВНаличии
+                    try:
+                        r = await db.executemany(
+                            """--sql
+            insert into outstocking."ЗапасыИПотребности" 
+            (owner, Склад, "Номенклатура_Key", ВНаличии, РезервироватьНаСкладе,
+                    РезервироватьПоМереПоступления, ЗаблокированоВНаличии)
+            values (
+                $1, $2, $3 , $4, $5, $6, $7
             )
-        ;
-                        """,
-                        [
-                            (
-                                key,
-                                model.Склад,
-                                model.Номенклатура_Key,
-                                model.ВНаличииBalance,
-                                model.РезервироватьНаСкладеBalance,
-                                model.РезервироватьПоМереПоступленияBalance,
-                                model.ЗаблокированоВНаличииBalance,
-                            )
-                            for model in models
-                        ],
-                    )
-                logging.info("Inserted ЗапасыИПотребности")
+            on conflict (owner, "Склад", "Номенклатура_Key") do update set 
+            (
+                ВНаличии, РезервироватьНаСкладе,
+                РезервироватьПоМереПоступления, ЗаблокированоВНаличии
+                ) 
+                = (
+                excluded.ВНаличии, excluded.РезервироватьНаСкладе,
+                excluded.РезервироватьПоМереПоступления, excluded.ЗаблокированоВНаличии
+                )
+            ;
+                            """,
+                            [
+                                (
+                                    key,
+                                    model.Склад,
+                                    model.Номенклатура_Key,
+                                    model.ВНаличииBalance,
+                                    model.РезервироватьНаСкладеBalance,
+                                    model.РезервироватьПоМереПоступленияBalance,
+                                    model.ЗаблокированоВНаличииBalance,
+                                )
+                                for model in models
+                            ],
+                        )
+                        logging.info("Inserted ЗапасыИПотребности")
+                    except asyncpg.exceptions.ForeignKeyViolationError as e:
+                        logger.warning(e)
+                    except Exception as e:
+                        logger.error(type(e))
+                        logger.error(e)
+                        raise e
+
 
 
 async def upload_balance(config):
