@@ -9,6 +9,7 @@ import json
 from itertools import groupby
 from operator import itemgetter
 from .db import get_pool
+import asyncpg
 
 import logging
 
@@ -19,7 +20,7 @@ from datetime import date, timedelta, datetime
 
 
 def daterange(start_date: date, end_date: date):
-    days = int((end_date - start_date).days)
+    days = int((end_date - start_date).days) + 1
     for n in range(days):
         yield start_date + timedelta(n)
 
@@ -28,7 +29,7 @@ async def process_products(orders, config):
 
     cabinets = list((c,) for c in set(o["cabinet_id"] for o in orders))
 
-    pprint(cabinets)
+    # pprint(cabinets)
 
     products = dict()
     for o in orders:
@@ -53,7 +54,7 @@ async def process_products(orders, config):
 
         r = await db.executemany(
             """--sql
-                insert into yunu."products" (id, articles, owner) values ($1,$2, $3) on conflict (id) do update set articles = array( select distinct unnest( $2 || excluded.articles))
+                insert into yunu."products" (id, articles, owner) values ($1,$2, $3) on conflict (id) do update set articles = array( select distinct unnest( yunu."products".articles || excluded.articles))
             """,
             products_list,
         )
@@ -169,11 +170,12 @@ async def create1c(config):
         cabinets_rows = await db.fetch("""--sql
         select id, "Контрагент_RefKey", "Клиент_RefKey", variant, "name" from yunu.cabinets
         """)
-        pprint(cabinets)
+        # pprint(cabinets)
         for c in cabinets_rows:
             cabinets[c["id"]] = dict(c)
 
-        orders_rows = await db.fetch("""--sql
+        orders_rows = await db.fetch(
+            """--sql
         
             select o.date, o.cabinet_id,
                 o.number as number_unu,
@@ -196,11 +198,11 @@ async def create1c(config):
             where o."Реализация1С" is null
 
             order by o.date, o.cabinet_id
-        """, Склад_Key)
+        """,
+            Склад_Key,
+        )
 
         orders = [dict(o) for o in orders_rows]
-
-        
 
         for отгрузка_group, товары_отгрузки in groupby(
             orders, key=lambda o: (o["date"], o["cabinet_id"])
@@ -227,7 +229,7 @@ async def create1c(config):
                 if ot["opprice"] == ot["price"]:
                     Скидка = 0
                 else:
-                    Скидка = Сумма - ot["opprice"] * ot["quantity"] 
+                    Скидка = ot["opprice"] * ot["quantity"] - Сумма
 
                 if cabinet["variant"] == "Передача11.0":
                     СтавкаНДС_Key = "127e9870-b16f-11ee-8209-00163e88a74c"
@@ -235,9 +237,9 @@ async def create1c(config):
                 elif cabinet["variant"] == "Реализация":
                     СуммаНДС = (Сумма * Decimal(22)) / Decimal(122)
                     НДСДокумента += СуммаНДС
-                    СтавкаНДС_Key = '234bc4e4-d53e-11f0-90af-cee641da0f98'
+                    СтавкаНДС_Key = "234bc4e4-d53e-11f0-90af-cee641da0f98"
                 else:
-                    raise Exception('Плохой кабинет')
+                    raise Exception("Плохой кабинет")
 
                 товары_для_1с.append(
                     {
@@ -272,10 +274,10 @@ async def create1c(config):
                 НалогообложениеНДС = ""
             elif cabinets[cabinet_id]["variant"] == "Реализация":
                 Соглашение = config["yunu"]["Соглашение_Реализации"]
-                ХозяйственнаяОперация = 'РеализацияКлиенту'
+                ХозяйственнаяОперация = "РеализацияКлиенту"
                 НалогообложениеНДС = "ПродажаОблагаетсяНДС"
 
-            Коментарий = f"Отгрузки: {'; '.join(номера_отгрузок_кабинета)} на маркетплейс [{cabinets[cabinet_id]['name']}]({cabinet_id})\nОтгрузки ЮНУ за {datedoc.isoformat()}:\n{'\n'.join(номера_отгрузок_юну)}"
+            Коментарий = f"Отгрузки: {'; '.join(номера_отгрузок_кабинета)} на маркетплейс [{cabinets[cabinet_id]['name']}]({cabinet_id})\nОтгрузки ЮНУ за {datedoc.isoformat()}:\n{'; '.join(номера_отгрузок_юну)}"
 
             dt = datetime.combine(datedoc, datetime.min.time())
 
@@ -285,15 +287,15 @@ async def create1c(config):
                 "Posted": False,
                 "Валюта_Key": "22b4c77b-e93a-11e7-9ad9-bc5ff404c632",
                 "ВалютаВзаиморасчетов_Key": "22b4c77b-e93a-11e7-9ad9-bc5ff404c632",
-                "Организация_Key": config['yunu']['Организация_Key'],
-                "Контрагент_Key": cabinet['Контрагент_RefKey'],
+                "Организация_Key": config["yunu"]["Организация_Key"],
+                "Контрагент_Key": cabinet["Контрагент_RefKey"],
                 "Менеджер_Key": "2202af54-e4a6-11eb-349a-7656f1ea1c1c",
                 "НалогообложениеНДС": НалогообложениеНДС,
                 "СуммаДокумента": СуммаДокумента,
-                "Партнер_Key": cabinet['Клиент_RefKey'],
-                "Подразделение_Key": config['yunu']['Подразделение_Key'],
+                "Партнер_Key": cabinet["Клиент_RefKey"],
+                "Подразделение_Key": config["yunu"]["Подразделение_Key"],
                 "СкидкиРассчитаны": True,
-                "Склад_Key": config['yunu']['склад1с'],
+                "Склад_Key": config["yunu"]["склад1с"],
                 "Согласован": True,
                 "Соглашение_Key": Соглашение,
                 "СуммаВзаиморасчетов": СуммаДокумента,
@@ -320,22 +322,38 @@ async def create1c(config):
                 # ):
                 #     print("=" * 40)
                 #     print(json.dumps(real, ensure_ascii=False, indent=2))
-                res = await odata.request().Document("РеализацияТоваровУслуг").add(Реализация)
-                
-                print('='*80)
-                pprint(res)
-                pprint(res['Number'])
+                res = (
+                    await odata.request()
+                    .Document("РеализацияТоваровУслуг")
+                    .add(Реализация)
+                )
 
-                
-                updated = await db.execute("""--sql
+                print("=" * 80)
+
+                if res["Ref_Key"]:
+                    pprint(res["Number"])
+                else:
+                    logger.error("Реализация не сохранилась")
+                    continue
+
+                updated = await db.execute(
+                    """--sql
                     UPDATE yunu.orders o SET "Реализация1С" = $1 Where o.number = any($2)
-                """,
-                res['Ref_Key'],
-                list(номера_отгрузок_юну)
+                    """,
+                    res["Ref_Key"],
+                    list(номера_отгрузок_юну),
                 )
                 print(updated)
 
-                break
+                if res["Ref_Key"]:
+                    respost = (
+                        await odata.request()
+                        .Document("РеализацияТоваровУслуг")
+                        .post(res["Ref_Key"])
+                    )
+                else:
+                    logger.error("Реализация не сохранилась")
+                    continue
 
 
 async def getyunu(config):
@@ -346,7 +364,8 @@ async def getyunu(config):
             SELECT max(o."date") from yunu.orders o WHERE o."Реализация1С" is not null;
         """)
 
-    
+    #start_date = date(2026,11,20)
+
     dates = daterange(start_date, date.today())
 
     for order_date in dates:
@@ -362,15 +381,79 @@ async def getyunu(config):
                 "orders/shipped", json={"date": order_date.isoformat()}
             ) as r:
                 shipped = await r.json()
-                pprint(shipped)
+                # pprint(shipped)
             orders = shipped["result"]["orders"]
             await process_products(orders, config)
             await process_orders(orders, config, order_date, "shipped")
 
 
+def cis_to_1c(cis):
+    assert cis[0:2] == "01", "Не код экземпляра"
+    assert cis[16:18] == "21", "Нет серийника"
+    return f"({cis[0:2]}){cis[2:16]}({cis[16:18]}){cis[18:]}"
+
+
+async def setmarks(config):
+    dbpool = await get_pool(config)
+    cises_rows: list[asyncpg.Record]
+    async with dbpool.acquire() as db, Connection(
+        **config["базы"][config["yunu"]["owner"]]
+    ) as odata:
+        cises_rows = await db.fetch("""--sql
+            select Н."Ref_Key" as "Номенклатура_RefKey" , cis as "ШК", "Реализация1С", op.order_id as orders from yunu.order_products op
+            inner join lateral unnest(op.cises) AS cis ON true
+            join yunu.orders o on op.order_id = o.number
+            join yunu.products p on op.product_id = p.id
+            join catalogs."Номенклатура" Н on p."Номенклатура_id" = Н.id
+            where not marked1c 
+            order by "Реализация1С"
+        """)
+
+        cises_rows.sort(lambda x: x["Реализация1С"])
+
+        for real_key, real_group in groupby(cises_rows, lambda x: x["Реализация1С"]):
+            ШКУпаковок = []
+            for ln, line in enumerate(real_group, 1):
+                ШК = await anext(
+                    odata.request()
+                    .Catalog("ШтрихкодыУпаковокТоваров")
+                    .filter(f"ЗначениеШтрихкода eq '{cis_to_1c(line['cis'])}'")
+                    .all()
+                )
+                pprint(ШК)
+                if not (ШК.get("Ref_Key")):
+                    ШК = await odata.request().Catalog("ШтрихкодыУпаковокТоваров").add(
+                        {
+                            "ЗначениеШтрихкода": cis_to_1c(line["cis"]),
+                            "КоличествоПотребительскихУпаковок": 1,
+                            "ТипУпаковки": "МаркированныйТовар",
+                            "ТипШтрихкода": "GS1_DataMatrix",
+                            "Количество": 1,
+                            "Номенклатура_Key": line["Номенклатура_RefKey"],
+                            "Упаковка_Key": "00000000-0000-0000-0000-000000000000",
+
+                        }
+                    )
+                    pprint(ШК)
+                if not (ШК.get("Ref_Key")):
+                    raise Exception('ШтрихкодыУпаковокТоваров не создался')
+                
+                ШКУпаковок.append(
+                    {"LineNumber": f"{ln}", "ШтрихкодУпаковки_Key": ШК["Ref_Key"]}
+                )
+
+            retreal = (
+                await odata.request()
+                .Document("РеализацияТоваровУслуг")
+                .patch(real_key, {"ШтрихкодыУпаковок": ШКУпаковок})
+            )
+            pprint(retreal)
+
+
 async def main(config):
     await getyunu(config)
-    await create1c(config)
+    #await create1c(config)
+    # await setmarks(config)
 
 
 if __name__ == "__main__":

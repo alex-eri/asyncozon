@@ -9,6 +9,7 @@ import urllib.parse
 import json
 from uuid import UUID
 
+from pydantic import  BaseModel
 
 class JSONEncoder(json.JSONEncoder):
     def default(self, obj):
@@ -64,7 +65,7 @@ class Connection:
         if exc:
             raise exc
 
-    def request(self):
+    def request(self) -> Manager: 
         return Manager(self)
 
 
@@ -198,7 +199,7 @@ class Manager:
 
         return self.__get_data(path)
 
-    async def __get_data(self, path):
+    async def __get_data(self, path) :
         if self.returntype:
             self.set_select_by_model()
 
@@ -224,10 +225,13 @@ class Manager:
             else:
                 if isinstance(data.get("value"), list):
                     for r in data["value"]:
-                        yield r
+                        r: dict
+                        yield r 
                 elif data.get("value"):
-                    yield data["value"]
+                    r: dict = data["value"]
+                    yield r
                 else:
+                    r: dict = data
                     yield data
         else:
             message = await req.json(loads=loads)
